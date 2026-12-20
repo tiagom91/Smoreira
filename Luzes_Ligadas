@@ -264,6 +264,7 @@ actions:
       - action: homeassistant.turn_off
         target:
           entity_id: "{{ to_off | map(attribute='entity_id') | list }}"
+        continue_on_error: true
       - wait_template: >-
           {%- set ns = namespace(pending=0) -%}
           {%- for e in to_off -%}
@@ -283,7 +284,7 @@ actions:
           {%- if is_state(e.entity_id, 'off') -%}
             {%- set ns.ok_n = ns.ok_n + [e.name] -%}
             {%- set ns.ok_i = ns.ok_i + [e.entity_id] -%}
-          {%- elif e.age < off_secs + 120 -%}
+          {%- elif e.age < off_secs + 60 -%}
             {%- set ns.fa_n = ns.fa_n + [e.name] -%}
             {%- set ns.fa_i = ns.fa_i + [e.entity_id] -%}
           {%- endif -%}
@@ -325,6 +326,7 @@ actions:
               value_template: "{{ destinatarios | length > 0 }}"
           then:
             - action: notify.send_message
+              continue_on_error: true
               target:
                 entity_id: !input destinatarios
               data:
@@ -335,6 +337,7 @@ actions:
               value_template: "{{ use_persistent }}"
           then:
             - action: persistent_notification.create
+              continue_on_error: true
               data:
                 title: "{{ titulo }}"
                 message: "{{ mensagem }}"
