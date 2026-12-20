@@ -1,0 +1,114 @@
+blueprint:
+  name: Retomar Spotify após interrupção
+  author: Tiago
+  description: >-
+    Vigia uma coluna Google Cast. Se o Spotify estava a tocar e outra coisa o
+    interrompe (TTS do HA, campainha, aviso de outra app), espera que acabe e
+    retoma a música onde ia. Não retoma se parares a música de propósito nem se
+    a interrupção durar mais do que o limite.
+  domain: automation
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    coluna:
+      name: Coluna
+      selector:
+        entity:
+          filter:
+            - domain: media_player
+              integration: cast
+    spotify:
+      name: Conta Spotify
+      selector:
+        entity:
+          filter:
+            - domain: media_player
+              integration: spotify
+    nome_spotify:
+      name: Nome da coluna no Spotify
+      description: Tal como aparece na lista de fontes do Spotify, por exemplo Cozinha.
+      selector:
+        text: {}
+    duracao_maxima:
+      name: Duração máxima da interrupção
+      description: Se durar mais, assume que puseste outra coisa a tocar e não retoma.
+      default: 60
+      selector:
+        number:
+          min: 10
+          max: 300
+          step: 5
+          unit_of_measurement: s
+          mode: box
+mode: single
+max_exceeded: silent
+variables:
+  v_coluna: !input coluna
+  v_spotify: !input spotify
+  v_nome: !input nome_spotify
+  v_max: !input duracao_maxima
+triggers:
+  - trigger: state
+    entity_id: !input coluna
+    attribute: app_name
+    from: Spotify
+conditions:
+  # Estava mesmo a tocar, e na conta escolhida
+  - condition: template
+    value_template: >-
+      {{ trigger.to_state is not none
+      and trigger.to_state.state not in ['unavailable', 'unknown']
+      and is_state_attr(v_spotify, 'source', v_nome)
+      and (trigger.from_state.state == 'playing' or is_state(v_spotify, 'playing')) }}
+actions:
+  # So continua se outra app comecar a tocar: parar a musica nao conta
+  - wait_template: >-
+      {{ is_state(v_coluna, 'playing')
+      and state_attr(v_coluna, 'app_name') not in [none, 'Spotify'] }}
+    timeout: "00:00:10"
+    continue_on_timeout: false
+  # Espera que acabe, com 2 s de silencio para apanhar avisos seguidos
+  - variables:
+      inicio: "{{ as_timestamp(now()) }}"
+  - repeat:
+      sequence:
+        - wait_template: "{{ not is_state(v_coluna, 'playing') }}"
+          timeout:
+            seconds: !input duracao_maxima
+          continue_on_timeout: true
+        - delay: "00:00:02"
+      until:
+        - condition: template
+          value_template: >-
+            {{ not is_state(v_coluna, 'playing')
+            or as_timestamp(now()) - inicio > v_max }}
+  - condition: template
+    value_template: "{{ not is_state(v_coluna, 'playing') }}"
+  - repeat:
+      sequence:
+        - action: homeassistant.update_entity
+          data:
+            entity_id: "{{ [v_spotify] }}"
+          continue_on_error: true
+        - action: media_player.select_source
+          target:
+            entity_id: "{{ v_spotify }}"
+          data:
+            source: "{{ v_nome }}"
+          continue_on_error: true
+        - delay: "00:00:01"
+        - action: media_player.media_play
+          target:
+            entity_id: "{{ v_spotify }}"
+          continue_on_error: true
+        - wait_template: >-
+            {{ is_state(v_coluna, 'playing')
+            and is_state_attr(v_coluna, 'app_name', 'Spotify') }}
+          timeout: "00:00:05"
+          continue_on_timeout: true
+      until:
+        - condition: template
+          value_template: >-
+            {{ repeat.index >= 3
+            or (is_state(v_coluna, 'playing')
+            and is_state_attr(v_coluna, 'app_name', 'Spotify')) }}
